@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.1.0
+
+- Speaker view: animated items (fragments) of the previous slide no longer
+  stay on top of the current slide preview. Bootstrap's `.visible` class kept
+  them on screen.
+- Speaker view: a second layout with small slides and large notes. `T`
+  switches layout, `+` and `-` resize the notes, and the browser remembers
+  these choices. `save_html(speaker_layout="notes")` opens the speaker view
+  in this layout.
+- Speaker view: the notes and slide number show as soon as the window opens.
+
 ## 2.0.3
 
 - Plotly charts are drawn whatever their text contains: a double quote, a line
