@@ -112,3 +112,13 @@ speaker view and are copied into the notes of the PowerPoint export.
 .. code-block:: python
 
    slide.add_notes("Give the 2019 value for comparison.")
+
+``S`` opens the speaker view. There, ``T`` switches between two layouts:
+the default one shows a large current slide with the notes on the side,
+and ``notes`` shows small slides with large notes. ``+`` and ``-`` resize
+the notes. The browser remembers these choices. To open the speaker view
+in the ``notes`` layout at first, pass the option to ``save_html``:
+
+.. code-block:: python
+
+   deck.save_html("deck.html", speaker_layout="notes")

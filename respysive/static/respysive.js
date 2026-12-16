@@ -599,27 +599,85 @@
     return html || '<p class="rs-sp-empty">No notes for this slide.</p>';
   }
 
+  var SPEAKER_LAYOUTS = ['default', 'notes'];
+
+  // Layout and notes text size of the speaker view, kept between sessions
+  function speakerPrefs() {
+    var p = {};
+    try { p = JSON.parse(localStorage.getItem('rs-speaker-prefs')) || {}; } catch (e) { /* no storage */ }
+    if (SPEAKER_LAYOUTS.indexOf(p.layout) < 0) p.layout = cfg.speakerLayout;
+    if (SPEAKER_LAYOUTS.indexOf(p.layout) < 0) p.layout = 'default';
+    p.zoom = Math.max(0.5, Math.min(3, +p.zoom || 1));
+    return p;
+  }
+
   function buildSpeaker() {
     root.classList.add('rs-speaker-mode');
     var ui = document.createElement('div');
     ui.className = 'rs-speaker';
+    ui.style.setProperty('--rs-sp-ratio', W + ' / ' + H);
     var src = baseUrl() + '?rs-preview';
     ui.innerHTML =
       '<div class="rs-sp-current"><iframe title="Current slide"></iframe></div>' +
-      '<div class="rs-sp-side">' +
+      '<div class="rs-sp-upnext">' +
       '  <div class="rs-sp-label">Next</div>' +
       '  <div class="rs-sp-next"><iframe title="Next slide"></iframe><div class="rs-sp-end">End of presentation</div></div>' +
-      '  <div class="rs-sp-info"><span class="rs-sp-timer" title="Click to reset">00:00:00</span>' +
-      '    <span class="rs-sp-clock"></span><span class="rs-sp-num"></span></div>' +
-      '  <div class="rs-sp-notes"></div>' +
-      '</div>';
+      '</div>' +
+      '<div class="rs-sp-info"><span class="rs-sp-timer" title="Click to reset">00:00:00</span>' +
+      '  <span class="rs-sp-clock"></span><span class="rs-sp-num"></span>' +
+      '  <span class="rs-sp-tools">' +
+      '    <button type="button" data-sp="layout" title="Switch layout (T)">&#9707;</button>' +
+      '    <button type="button" data-sp="smaller" title="Smaller notes (-)">A&minus;</button>' +
+      '    <button type="button" data-sp="larger" title="Larger notes (+)">A+</button>' +
+      '  </span></div>' +
+      '<div class="rs-sp-notes"></div>';
     document.body.appendChild(ui);
+
+    var prefs = speakerPrefs();
+    var applyPrefs = function () {
+      SPEAKER_LAYOUTS.forEach(function (l) { ui.classList.toggle('rs-sp-layout-' + l, l === prefs.layout); });
+      ui.style.setProperty('--rs-sp-zoom', prefs.zoom);
+      try { localStorage.setItem('rs-speaker-prefs', JSON.stringify(prefs)); } catch (e) { /* no storage */ }
+    };
+    var spCommands = {
+      layout: function () {
+        prefs.layout = SPEAKER_LAYOUTS[(SPEAKER_LAYOUTS.indexOf(prefs.layout) + 1) % SPEAKER_LAYOUTS.length];
+      },
+      smaller: function () { prefs.zoom = Math.max(0.5, Math.round((prefs.zoom - 0.1) * 10) / 10); },
+      larger: function () { prefs.zoom = Math.min(3, Math.round((prefs.zoom + 0.1) * 10) / 10); }
+    };
+    var spKeys = { t: 'layout', '-': 'smaller', '_': 'smaller', '+': 'larger', '=': 'larger' };
+    applyPrefs();
+    ui.querySelector('.rs-sp-tools').addEventListener('click', function (e) {
+      var b = e.target.closest('button[data-sp]');
+      if (!b) return;
+      spCommands[b.dataset.sp]();
+      applyPrefs();
+      b.blur();  // keep the arrow and space keys for navigation
+    });
+    document.addEventListener('keydown', function (e) {
+      if (e.altKey || e.ctrlKey || e.metaKey) return;
+      var cmd = spKeys[e.key.length === 1 ? e.key.toLowerCase() : ''];
+      if (!cmd) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      spCommands[cmd]();
+      applyPrefs();
+    });
 
     var cur = ui.querySelector('.rs-sp-current iframe');
     var nxt = ui.querySelector('.rs-sp-next iframe');
     var initial = readHash() || state;
+    initial = clampState(initial.h, initial.v, initial.f);
+    var initialNext = stepNext(initial);
     cur.src = src + hashOf(initial);
-    nxt.src = src + hashOf(stepNext(clampState(initial.h, initial.v, initial.f)) || initial);
+    nxt.src = src + hashOf(initialNext || initial);
+    var showInfo = function (s, n) {
+      ui.querySelector('.rs-sp-next').classList.toggle('rs-sp-done', !n);
+      ui.querySelector('.rs-sp-notes').innerHTML = notesOf(grid[s.h][s.v]);
+      ui.querySelector('.rs-sp-num').textContent = (+grid[s.h][s.v].dataset.rsIndex + 1) + ' / ' + flat.length;
+    };
+    showInfo(initial, initialNext);
 
     var start = Date.now();
     var timer = ui.querySelector('.rs-sp-timer');
@@ -639,10 +697,8 @@
       if (e.source !== window.opener || !e.data || e.data.type !== 'rs-state') return;
       var s = e.data.state, n = e.data.next;
       post(cur, s);
-      ui.querySelector('.rs-sp-next').classList.toggle('rs-sp-done', !n);
       if (n) post(nxt, n);
-      ui.querySelector('.rs-sp-notes').innerHTML = notesOf(grid[s.h][s.v]);
-      ui.querySelector('.rs-sp-num').textContent = (+grid[s.h][s.v].dataset.rsIndex + 1) + ' / ' + e.data.total;
+      showInfo(s, n);
     });
     document.addEventListener('keydown', onKey);
     if (window.opener) window.opener.postMessage({ type: 'rs-speaker-ready' }, '*');

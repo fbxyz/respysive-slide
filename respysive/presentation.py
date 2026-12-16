@@ -23,6 +23,7 @@ from .utils import _dedupe_svg_ids, _script_json
 _STATIC_DIR = Path(__file__).parent / "static"
 
 TRANSITIONS = ("slide", "fade", "none")
+SPEAKER_LAYOUTS = ("default", "notes")
 
 # Reveal.js-style background attributes, mapped to CSS on the slide background layer
 _BACKGROUND_CSS = {
@@ -384,6 +385,7 @@ class Presentation:
         slide_number="c/t",
         libraries="auto",
         offline=False,
+        speaker_layout="default",
     ):
         """Generate the full HTML document for the presentation.
 
@@ -413,18 +415,24 @@ class Presentation:
                 opens without network. Files are cached locally on first download;
                 run respysive.download_libraries() beforehand to work fully offline.
                 Map tiles and remote images still need the network.
+            speaker_layout: First layout of the speaker view: 'default' (large current
+                slide, notes on the side) or 'notes' (small slides, large notes). In the
+                speaker view, T switches the layout and + / - resize the notes; the browser
+                keeps these choices for the next time.
 
         Returns:
             str: Complete HTML document as string.
 
         Raises:
             ValueError: If theme is 'custom' but custom_theme is not provided, or if
-                transition / overflow is not a supported value.
+                transition / overflow / speaker_layout is not a supported value.
         """
         if theme == "custom" and custom_theme is None:
             raise ValueError("If the theme is set to 'custom', a URL for the custom theme must be provided.")
         if transition not in TRANSITIONS:
             raise ValueError(f"transition must be one of {TRANSITIONS}, got {transition!r}")
+        if speaker_layout not in SPEAKER_LAYOUTS:
+            raise ValueError(f"speaker_layout must be one of {SPEAKER_LAYOUTS}, got {speaker_layout!r}")
         if overflow not in OVERFLOW_MODES:
             raise ValueError(f"overflow must be one of {OVERFLOW_MODES}, got {overflow!r}")
 
@@ -486,6 +494,7 @@ class Presentation:
                 "progress": progress,
                 "slideNumber": slide_number,
                 "embedded": embedded,
+                "speakerLayout": speaker_layout,
             }
         )
 

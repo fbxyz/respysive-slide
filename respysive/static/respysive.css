@@ -176,9 +176,11 @@ body.reveal-viewport {
   transition: opacity 0.25s ease, transform 0.25s ease, color 0.25s ease, visibility 0s linear 0.25s;
 }
 
+/* !important: Bootstrap's .visible utility sets visibility: visible !important,
+   which would keep the fragments of hidden slides on screen */
 .reveal .fragment.visible {
   opacity: 1;
-  visibility: inherit;
+  visibility: inherit !important;
   transition: opacity 0.25s ease, transform 0.25s ease, color 0.25s ease, visibility 0s;
 }
 
@@ -201,12 +203,12 @@ body.reveal-viewport {
   visibility: inherit;
 }
 
-.reveal .fragment.fade-out.visible { opacity: 0; visibility: hidden; }
+.reveal .fragment.fade-out.visible { opacity: 0; visibility: hidden !important; }
 .reveal .fragment.semi-fade-out.visible { opacity: 0.5; }
 .reveal .fragment.grow.visible { transform: scale(1.3); }
 .reveal .fragment.shrink.visible { transform: scale(0.7); }
 .reveal .fragment.strike.visible { text-decoration: line-through; }
-.reveal .fragment.current-visible.visible:not(.current-fragment) { opacity: 0; visibility: hidden; }
+.reveal .fragment.current-visible.visible:not(.current-fragment) { opacity: 0; visibility: hidden !important; }
 .reveal .fragment.highlight-red.visible,
 .reveal .fragment.highlight-current-red.current-fragment { color: #ff2c2d; }
 .reveal .fragment.highlight-green.visible,
@@ -370,7 +372,6 @@ body.reveal-viewport {
   position: fixed;
   inset: 0;
   display: grid;
-  grid-template-columns: minmax(0, 62fr) minmax(0, 38fr);
   gap: 12px;
   padding: 12px;
   box-sizing: border-box;
@@ -379,7 +380,31 @@ body.reveal-viewport {
   font-family: Helvetica, Arial, sans-serif;
   font-size: 18px;
   z-index: 100;
+  --rs-sp-notes-size: 18px;
 }
+
+/* default: large current slide, next slide, timer and notes on the side */
+.rs-speaker.rs-sp-layout-default {
+  grid-template-columns: minmax(0, 62fr) minmax(0, 38fr);
+  grid-template-rows: auto auto minmax(0, 1fr);
+  grid-template-areas: "current upnext" "current info" "current notes";
+}
+
+/* notes: small slides on the left, notes over most of the window */
+.rs-speaker.rs-sp-layout-notes {
+  grid-template-columns: minmax(0, 34fr) minmax(0, 66fr);
+  grid-template-rows: auto auto minmax(0, 1fr);
+  grid-template-areas: "info info" "current notes" "upnext notes";
+  --rs-sp-notes-size: 28px;
+}
+
+.rs-sp-current { grid-area: current; min-height: 0; }
+.rs-sp-upnext { grid-area: upnext; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.rs-sp-info { grid-area: info; }
+.rs-sp-notes { grid-area: notes; }
+
+.rs-sp-layout-notes .rs-sp-current { aspect-ratio: var(--rs-sp-ratio, 16 / 9); }
+.rs-sp-layout-notes .rs-sp-upnext { align-self: start; }
 
 .rs-speaker iframe {
   width: 100%;
@@ -388,20 +413,11 @@ body.reveal-viewport {
   background: #000;
 }
 
-.rs-sp-current { min-height: 0; }
-
-.rs-sp-side {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  min-height: 0;
-}
-
 .rs-sp-label { font-size: 13px; text-transform: uppercase; opacity: 0.6; }
 
 .rs-sp-next {
   position: relative;
-  aspect-ratio: 16 / 9;
+  aspect-ratio: var(--rs-sp-ratio, 16 / 9);
   flex: none;
 }
 
@@ -419,18 +435,38 @@ body.reveal-viewport {
 
 .rs-sp-info {
   display: flex;
-  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
   font-size: 26px;
   font-variant-numeric: tabular-nums;
 }
 
+.rs-sp-info > span:not(:last-child) { flex: 1; }
+
 .rs-sp-timer { cursor: pointer; color: #9fd36b; }
 
+.rs-sp-tools { display: flex; gap: 4px; }
+
+.rs-sp-tools button {
+  min-width: 36px;
+  padding: 2px 8px;
+  border: 1px solid #555;
+  border-radius: 4px;
+  background: #2a2a2a;
+  color: #eee;
+  font: inherit;
+  font-size: 15px;
+  cursor: pointer;
+}
+
+.rs-sp-tools button:hover { background: #3a3a3a; }
+
 .rs-sp-notes {
-  flex: 1;
+  min-height: 0;
   overflow-y: auto;
   padding: 12px 16px;
   background: #2a2a2a;
+  font-size: calc(var(--rs-sp-notes-size) * var(--rs-sp-zoom, 1));
   line-height: 1.45;
 }
 

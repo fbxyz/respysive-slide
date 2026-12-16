@@ -58,6 +58,12 @@ class TestRuntimeHtml:
         with pytest.raises(ValueError):
             _deck(Slide(), transition="zoom")
 
+    def test_speaker_layout(self):
+        assert '"speakerLayout": "default"' in _deck(Slide())
+        assert '"speakerLayout": "notes"' in _deck(Slide(), speaker_layout="notes")
+        with pytest.raises(ValueError):
+            _deck(Slide(), speaker_layout="wide")
+
     def test_invalid_overflow(self):
         with pytest.raises(ValueError):
             _deck(Slide(), overflow="shrink")
@@ -253,6 +259,35 @@ class TestRuntimeBrowser:
         assert (3, 0) not in report
         pdf = page.pdf(print_background=True, prefer_css_page_size=True)
         assert len(re.findall(rb"/Type\s*/Page[^s]", pdf)) == 5
+
+    def test_past_fragments_hidden_despite_bootstrap_visible(self, page):
+        # Bootstrap's .visible utility (visibility: visible !important) must not keep the
+        # fragments of a slide left behind on screen: the speaker view previews show them
+        page.add_style_tag(content=".visible { visibility: visible !important; }")
+        page.evaluate("respysive.go(1, 0, 2)")
+        page.evaluate("respysive.go(2, 0)")
+        page.wait_for_timeout(700)  # end of the slide transition
+        shown = page.evaluate(
+            "[...document.querySelectorAll('section.rs-slide:not(.present) .fragment')]"
+            ".filter(e => getComputedStyle(e).visibility === 'visible').length"
+        )
+        assert shown == 0
+
+    def test_speaker_view_layout(self, page):
+        page.goto(page.url.split("#")[0] + "?rs-speaker#/0/0", wait_until="load")
+        page.evaluate("localStorage.removeItem('rs-speaker-prefs')")
+        page.reload(wait_until="load")
+        ui = page.locator(".rs-speaker")
+        assert "Notes one" in page.inner_text(".rs-sp-notes")
+        assert "rs-sp-layout-default" in ui.get_attribute("class")
+        size = page.evaluate("parseFloat(getComputedStyle(document.querySelector('.rs-sp-notes')).fontSize)")
+        page.keyboard.press("t")
+        assert "rs-sp-layout-notes" in ui.get_attribute("class")
+        page.keyboard.press("+")
+        larger = page.evaluate("parseFloat(getComputedStyle(document.querySelector('.rs-sp-notes')).fontSize)")
+        assert larger > size
+        page.reload(wait_until="load")
+        assert "rs-sp-layout-notes" in page.locator(".rs-speaker").get_attribute("class")
 
 
 _CLIPPED_SVG = (
