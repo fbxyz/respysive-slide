@@ -122,3 +122,25 @@ in the ``notes`` layout at first, pass the option to ``save_html``:
 .. code-block:: python
 
    deck.save_html("deck.html", speaker_layout="notes")
+
+Editing the text in the browser
+-------------------------------
+
+With ``editable=True``, the text of the slides can be corrected in the
+browser, without running Python again:
+
+.. code-block:: python
+
+   deck.save_html("deck.html", editable=True)
+
+``E`` switches the edit mode: titles, paragraphs, list items, card texts,
+and table cells take a dashed outline, and a click places the cursor in
+them. Fragments stay visible while editing. ``Ctrl+S`` saves the deck as
+a new HTML file. Chrome and Edge ask where to write it, other browsers
+download it. The new file can be edited again.
+
+The changes go to the HTML file only, not to the Python script: running the
+script again rebuilds the deck with the old text. Text in charts, maps,
+equations, and speaker notes cannot be edited. The file holds a compressed
+copy of its own HTML, from which the new file is written, so it is about a
+third larger.

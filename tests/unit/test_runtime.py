@@ -431,3 +431,109 @@ def test_runs_in_srcdoc_iframe():
         assert "scale(" in frame.evaluate("document.querySelector('.rs-canvas').style.transform")
         assert errors == []
         browser.close()
+
+
+def _edit_source(html):
+    import base64
+    import gzip
+
+    packed = html.split('<script type="text/plain" id="rs-source">', 1)[1].split("</script>", 1)[0]
+    return gzip.decompress(base64.b64decode(packed)).decode("utf-8")
+
+
+@pytest.mark.unit
+@pytest.mark.presentation
+class TestEditableHtml:
+    """Source copy embedded by to_html(editable=True)."""
+
+    def test_not_embedded_by_default(self):
+        assert 'id="rs-source"' not in _deck(Slide())
+
+    def test_source_is_the_document(self):
+        s = Slide()
+        s.add_title("Édition")
+        html = _deck(s, editable=True)
+        source = _edit_source(html)
+        assert '<script type="text/plain" id="rs-source"></script>' in source
+        assert html.split('id="rs-source">', 1)[0] == source.split('id="rs-source">', 1)[0]
+        assert "Édition" in source
+
+
+@pytest.mark.slow
+class TestEditBrowser:
+    """Edit mode and save in headless Chromium (skipped without Playwright)."""
+
+    @staticmethod
+    def _deck():
+        s1 = Slide()
+        s1.add_title("Old title")
+        s1.add_content(["<ul><li>one</li><li>two</li></ul>"], fragment_items=True)
+        s1.add_notes("Notes stay")
+        s2 = Slide()
+        s2.add_content([{"data": [{"type": "bar", "x": [1], "y": [2]}], "layout": {}}], content_types=["plotly"])
+        s2.add_content(["After the chart"])
+        s2.add_content([r"Formula \(x^2\)"])
+        p = Presentation()
+        p.add_slide([s1, s2])
+        return p
+
+    def _open(self, sync_api, pw, path):
+        try:
+            browser = pw.chromium.launch()
+        except Exception as exc:
+            pytest.skip(f"Chromium not available: {exc}")
+        pg = browser.new_page(viewport={"width": 1280, "height": 720}, accept_downloads=True)
+        pg.route("**/*", lambda r: r.abort() if r.request.url.startswith("http") else r.continue_())
+        pg.goto(path.as_uri(), wait_until="load")
+        pg.evaluate("respysive.ready")
+        pg.evaluate("window.showSaveFilePicker = undefined")  # save as a download
+        return browser, pg
+
+    def _type(self, pg, selector, text):
+        pg.click(selector)
+        pg.keyboard.press("Control+A")
+        pg.keyboard.type(text)
+
+    def _save(self, pg, path):
+        with pg.expect_download() as dl:
+            pg.keyboard.press("Control+s")
+        dl.value.save_as(str(path))
+        return path.read_text(encoding="utf-8")
+
+    def test_edit_and_save(self, tmp_path):
+        sync_api = pytest.importorskip("playwright.sync_api")
+        first = tmp_path / "deck.html"
+        self._deck().save_html(str(first), theme=None, editable=True)
+
+        with sync_api.sync_playwright() as pw:
+            browser, pg = self._open(sync_api, pw, first)
+            pg.keyboard.press("e")
+            assert pg.evaluate("document.documentElement.classList.contains('rs-editing')")
+            assert pg.locator("h3[contenteditable]").count() == 1
+            self._type(pg, "h3[contenteditable]", "New title")
+            self._type(pg, "li:nth-child(2)", "deux")
+            assert "2 blocks changed" in pg.inner_text(".rs-edit-bar")
+            html = self._save(pg, tmp_path / "v2.html")
+            assert pg.inner_text(".rs-edit-status") == "Saved"
+            browser.close()
+
+            assert "New title" in html and "Old title" not in html
+            assert "<li>deux</li>" in html  # runtime fragment classes not saved
+            assert '<li class=' not in html
+            assert "contenteditable=" not in html
+            assert "Notes stay" in html
+            # the chart container is saved empty, not as drawn in the page
+            assert re.search(r'<div[^>]*id="plotly-chart-[^"]*"[^>]*></div>', html)
+            assert "New title" in _edit_source(html)
+
+            # the saved file is editable again; formulas are not
+            browser, pg = self._open(sync_api, pw, tmp_path / "v2.html")
+            pg.keyboard.press("e")
+            assert pg.locator("p:has-text('Formula')[contenteditable]").count() == 0
+            pg.evaluate("respysive.go(1, 0, -1)")
+            self._type(pg, "p:has-text('After the chart')", "Second edit")
+            html = self._save(pg, tmp_path / "v3.html")
+            browser.close()
+
+        assert "New title" in html and "Second edit" in html and "After the chart" not in html
+        assert "<li>deux</li>" in html

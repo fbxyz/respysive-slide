@@ -1,5 +1,7 @@
 """Presentation generation and HTML output with the respysive runtime."""
 
+import base64
+import gzip
 import html
 import json
 import os
@@ -181,6 +183,19 @@ def _flatten(slides):
             yield from _flatten(slide)
         else:
             yield slide
+
+
+def _embed_source(document):
+    """Add to the document a gzip copy of itself, read by the edit mode of the runtime.
+
+    Once drawn, charts change the page: the runtime saves edited text into this
+    copy instead of the page as it stands. The copy holds an empty #rs-source.
+    """
+    head, body_end, tail = document.rpartition("</body>")
+    tag = '<script type="text/plain" id="rs-source">{}</script>\n'
+    source = head + tag.format("") + body_end + tail
+    packed = base64.b64encode(gzip.compress(source.encode("utf-8"), mtime=0)).decode("ascii")
+    return head + tag.format(packed) + body_end + tail
 
 
 def _create_slide_html(slide):
@@ -386,6 +401,7 @@ class Presentation:
         libraries="auto",
         offline=False,
         speaker_layout="default",
+        editable=False,
     ):
         """Generate the full HTML document for the presentation.
 
@@ -419,6 +435,10 @@ class Presentation:
                 slide, notes on the side) or 'notes' (small slides, large notes). In the
                 speaker view, T switches the layout and + / - resize the notes; the browser
                 keeps these choices for the next time.
+            editable: Let the slide text be edited in the browser. E switches the edit
+                mode, Ctrl+S saves the deck as a new HTML file, itself editable. The
+                file holds a compressed copy of its own HTML, so it is larger. Text in
+                charts, maps, formulas and speaker notes cannot be edited.
 
         Returns:
             str: Complete HTML document as string.
@@ -533,7 +553,9 @@ class Presentation:
 </script>
 </body>
 </html>"""
-        return inline_external_resources(document) if offline else document
+        if offline:
+            document = inline_external_resources(document)
+        return _embed_source(document) if editable else document
 
     def save_html(self, file_name, **kwargs):
         """Save presentation as HTML file.

@@ -228,7 +228,8 @@
       if (document.fullscreenElement) document.exitFullscreen();
       else (cfg.embedded ? deck : root).requestFullscreen().catch(function () {});
     },
-    speaker: function () { openSpeaker(); }
+    speaker: function () { openSpeaker(); },
+    edit: function () { toggleEdit(); }
   };
 
   function exec(cmd) {
@@ -247,7 +248,7 @@
     Home: 'first', End: 'last',
     Escape: 'overview', o: 'overview',
     b: 'blackout', '.': 'blackout',
-    f: 'fullscreen', s: 'speaker'
+    f: 'fullscreen', s: 'speaker', e: 'edit'
   };
 
   function onKey(e) {
@@ -710,11 +711,250 @@
       if (!d || typeof d.type !== 'string' || d.type.indexOf('rs-') !== 0) return;
       if (MODE === 'main' && e.source === speakerWin) {
         if (d.type === 'rs-speaker-ready') broadcast();
-        else if (d.type === 'rs-command' && commands[d.cmd] && d.cmd !== 'speaker') commands[d.cmd]();
+        else if (d.type === 'rs-command' && commands[d.cmd] && d.cmd !== 'speaker' && d.cmd !== 'edit') commands[d.cmd]();
       } else if (MODE === 'preview' && e.source === window.parent && d.type === 'rs-goto') {
         go(d.state.h, d.state.v, d.state.f, true);
       }
     });
+  }
+
+  // ------------------------------------------------------------------ edit
+  //
+  // Decks saved with editable=True carry a gzip copy of their own HTML in
+  // #rs-source. E switches the edit mode, where text blocks can be typed in;
+  // Ctrl+S writes a new file: that copy with the edited blocks replaced, since
+  // the page itself was changed by the charts drawn in it.
+
+  var EDIT_TEXT = 'h1,h2,h3,h4,h5,h6,p,li,td,th,dt,dd,blockquote,figcaption,caption,pre';
+  var EDIT_SKIP = 'svg,iframe,script,style,aside.notes,.js-plotly-plot,.vega-embed,' +
+    '[id^="plotly-chart-"],[id^="chart-"]';
+  // blocks holding drawn or typeset content are left as they are
+  var EDIT_LOCKED = 'svg,mjx-container,iframe,script,canvas,video,audio,object,embed';
+  var editing = false;
+  var editItems = null;
+  var editBar = null;
+
+  function normText(t) { return t.replace(/\s+/g, ' ').trim(); }
+
+  // Outermost text blocks of the slides, in document order. Charts and notes
+  // are left out, so the live page and its source give the same list.
+  function editBlocks(doc) {
+    var out = [];
+    doc.querySelectorAll('.rs-canvas section > .rs-body').forEach(function (body) {
+      body.querySelectorAll(EDIT_TEXT).forEach(function (el) {
+        if (el.closest(EDIT_SKIP)) return;
+        var outer = el.parentElement.closest(EDIT_TEXT);
+        if (outer && body.contains(outer)) return;
+        out.push(el);
+      });
+    });
+    return out;
+  }
+
+  function editSource() { return document.getElementById('rs-source'); }
+
+  function unpackSource(b64) {
+    var bin = atob(b64.trim()), bytes = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    var stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
+    return new Response(stream).text();
+  }
+
+  function packSource(text) {
+    var stream = new Blob([text]).stream().pipeThrough(new CompressionStream('gzip'));
+    return new Response(stream).arrayBuffer().then(function (buf) {
+      var bytes = new Uint8Array(buf), parts = [];
+      for (var i = 0; i < bytes.length; i += 0x8000) {
+        parts.push(String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000)));
+      }
+      return btoa(parts.join(''));
+    });
+  }
+
+  // HTML of an edited block, without the classes the runtime added to it
+  function editedHtml(el) {
+    var copy = el.cloneNode(true);
+    var lis = el.querySelectorAll('li'), copies = copy.querySelectorAll('li');
+    Array.prototype.forEach.call(lis, function (li, i) {
+      var box = li.closest('.fragment-items');
+      if (!box) return;
+      copies[i].classList.remove('fragment');
+      (box.dataset.fragmentStyle || '').split(/\s+/).filter(Boolean).forEach(function (c) {
+        copies[i].classList.remove(c);
+      });
+    });
+    copy.querySelectorAll('.visible, .current-fragment').forEach(function (c) {
+      c.classList.remove('visible', 'current-fragment');
+    });
+    copy.querySelectorAll('[class=""]').forEach(function (c) { c.removeAttribute('class'); });
+    return copy.innerHTML;
+  }
+
+  function editChanges() {
+    return editItems ? editItems.filter(function (it) { return it.dirty; }).length : 0;
+  }
+
+  function editStatus(text) {
+    if (!editBar) return;
+    var n = editChanges();
+    editBar.querySelector('.rs-edit-status').textContent = text ||
+      (n ? n + (n > 1 ? ' blocks changed' : ' block changed') + ' — Ctrl+S to save'
+        : 'Edit mode — click a text to change it');
+  }
+
+  function deckFileName() {
+    var name = decodeURIComponent(location.pathname.split('/').pop() || '');
+    return /\.html?$/i.test(name) ? name : 'presentation.html';
+  }
+
+  // Resolves true once written, false if the save dialog was cancelled
+  function writeDeck(text) {
+    if (window.showSaveFilePicker) {
+      return window.showSaveFilePicker({
+        suggestedName: deckFileName(),
+        types: [{ description: 'HTML presentation', accept: { 'text/html': ['.html', '.htm'] } }]
+      }).then(function (handle) {
+        return handle.createWritable();
+      }).then(function (w) {
+        return w.write(text).then(function () { return w.close(); });
+      }).then(function () { return true; }, function (e) {
+        if (e && e.name === 'AbortError') return false;
+        throw e;
+      });
+    }
+    var a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([text], { type: 'text/html' }));
+    a.download = deckFileName();
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(function () { URL.revokeObjectURL(a.href); }, 10000);
+    return Promise.resolve(true);
+  }
+
+  // Builds the new file: the source with the edited blocks replaced
+  function editedDeck() {
+    return unpackSource(editSource().textContent).then(function (html) {
+      var doc = new DOMParser().parseFromString(html, 'text/html');
+      var targets = editBlocks(doc);
+      if (targets.length !== editItems.length) throw new Error('the page no longer matches its source');
+      var skipped = 0;
+      editItems.forEach(function (it, i) {
+        if (!it.dirty) return;
+        if (normText(targets[i].textContent) !== it.base) { skipped++; return; }
+        targets[i].innerHTML = editedHtml(it.el);
+      });
+      if (skipped) console.warn('[respysive] ' + skipped + ' edited block(s) not found in the source, not saved');
+      // the copy kept in the new file has an empty #rs-source, like this one
+      var source = '<!DOCTYPE html>\n' + doc.documentElement.outerHTML;
+      return packSource(source).then(function (packed) {
+        doc.getElementById('rs-source').textContent = packed;
+        return { html: '<!DOCTYPE html>\n' + doc.documentElement.outerHTML, packed: packed };
+      });
+    });
+  }
+
+  var saving = false;
+  function saveEdits() {
+    if (saving || !editItems) return;
+    saving = true;
+    editStatus('Saving…');
+    editedDeck().then(function (out) {
+      return writeDeck(out.html).then(function (written) {
+        if (!written) return editStatus();
+        // later saves start from the file just written
+        editSource().textContent = out.packed;
+        editItems.forEach(function (it) {
+          if (!it.dirty) return;
+          it.dirty = false;
+          it.base = normText(it.el.textContent);
+        });
+        editStatus('Saved');
+      });
+    }).catch(function (e) {
+      console.error(e);
+      editStatus('Not saved: ' + (e && e.message ? e.message : e));
+    }).then(function () { saving = false; });
+  }
+
+  function editItemOf(node) {
+    var el = node && node.closest ? node.closest('[contenteditable]') : null;
+    return el && el._rsEdit;
+  }
+
+  function initEdit() {
+    editItems = editBlocks(document).map(function (el) {
+      var text = el.textContent;
+      var item = {
+        el: el,
+        // typeset formulas and drawn content would be saved in their drawn form
+        ok: !el.querySelector(EDIT_LOCKED) && !/\\[(\[]|\$\$/.test(text),
+        dirty: false,
+        base: normText(text)
+      };
+      el._rsEdit = item;
+      return item;
+    });
+
+    editBar = document.createElement('div');
+    editBar.className = 'rs-edit-bar';
+    editBar.hidden = true;
+    editBar.innerHTML = '<span class="rs-edit-status"></span>' +
+      '<button type="button" data-edit="save">Save</button>' +
+      '<button type="button" data-edit="done" title="E">Done</button>';
+    editBar.addEventListener('click', function (e) {
+      var b = e.target.closest('button[data-edit]');
+      if (!b) return;
+      b.blur();
+      if (b.dataset.edit === 'save') saveEdits();
+      else toggleEdit(false);
+    });
+    document.body.appendChild(editBar);
+
+    canvas.addEventListener('input', function (e) {
+      var it = editItemOf(e.target);
+      if (it) { it.dirty = true; editStatus(); }
+    });
+    canvas.addEventListener('paste', function (e) {
+      if (!editItemOf(e.target)) return;
+      e.preventDefault();
+      document.execCommand('insertText', false, (e.clipboardData || window.clipboardData).getData('text/plain'));
+    });
+    canvas.addEventListener('keydown', function (e) {
+      if (!editItemOf(e.target)) return;
+      if (e.key === 'Escape') { e.preventDefault(); e.target.blur(); }
+      // a line break, not a new <div> inside the block
+      else if (e.key === 'Enter') { e.preventDefault(); document.execCommand('insertLineBreak'); }
+    });
+    document.addEventListener('keydown', function (e) {
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && (e.key === 's' || e.key === 'S') && (editing || editChanges())) {
+        e.preventDefault();
+        saveEdits();
+      }
+    });
+    window.addEventListener('beforeunload', function (e) {
+      if (!editChanges()) return;
+      e.preventDefault();
+      e.returnValue = '';
+    });
+  }
+
+  function toggleEdit(force) {
+    var on = force === undefined ? !editing : !!force;
+    if (on === editing || MODE !== 'main' || !editSource()) return;
+    if (!editItems) initEdit();
+    if (!on && document.activeElement && document.activeElement.isContentEditable) document.activeElement.blur();
+    if (on && overview) toggleOverview(false);
+    editing = on;
+    root.classList.toggle('rs-editing', on);
+    editItems.forEach(function (it) {
+      if (!it.ok) return;
+      if (on) it.el.setAttribute('contenteditable', 'true');
+      else it.el.removeAttribute('contenteditable');
+    });
+    editBar.hidden = !on;
+    editStatus();
+    emit('edit', { editing: on });
   }
 
   // ----------------------------------------------------------------- print
@@ -895,7 +1135,9 @@
     overflowReport: overflowReport,
     ready: ready,
     settled: settled,
-    printSteps: printSteps
+    printSteps: printSteps,
+    edit: function (on) { toggleEdit(on); },
+    saveEdits: saveEdits
   };
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
